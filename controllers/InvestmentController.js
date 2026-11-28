@@ -6,11 +6,11 @@ import logger from "../middleware/logger.js";
 import { ApiError } from "../middleware/errorHandler.js";
 
 export const ROI_SCHEDULE = Object.freeze([
-  { amount: 20, roiAmount: 0.1, id: "roi-0.1", name: "Starter Plan" },
-  // { amount: 50, roiAmount: 0.2, id: "roi-0.2", name: "Growth" },
-  // { amount: 60, roiAmount: 0.3, id: "roi-0.3", name: "Boost" },
-  { amount: 50, roiAmount: 0.4, id: "roi-0.4", name: "Basic Plan" },
-  { amount: 100, roiAmount: 0.5, id: "roi-0.5", name: "Standard Plan" },
+  { amount: 200, roiAmount: 1000, id: "roi-1000", name: "Starter Plan" },
+  { amount: 500, roiAmount: 2000, id: "roi-2000", name: "Growth" },
+  { amount: 1000, roiAmount: 10000, id: "roi-10000", name: "Boost" },
+  { amount: 5000, roiAmount: 50000, id: "roi-50000", name: "Basic Plan" },
+  { amount: 10000, roiAmount: 50000, id: "roi-50000", name: "Standard Plan" },
   { amount: 150000, roiAmount: 500000, id: "roi-50000", name: "Premium Plan" },
 ]);
 
@@ -27,7 +27,7 @@ export const INVESTMENT_PLANS = ROI_SCHEDULE.map((tier, index) => ({
   roiAmount: tier.roiAmount,
   returnRate: toRate(tier.amount, tier.roiAmount),
   roi: toRate(tier.amount, tier.roiAmount),
-  duration: [14, 21, 28, 40, 30, 60, 90][index],
+  duration: [14, 21, 21, 21, 14, 14, 28][index],
   features: [
     "Fixed ROI amount",
     "Clear maturity payout",
