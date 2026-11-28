@@ -5,6 +5,11 @@ import Referral from "../models/Referral.js";
 import jwt from "jsonwebtoken";
 import config from "../config/config.js";
 import { getAdminRecipientEmails, sendTemplateEmail } from "../services/emailService.js";
+import { initFirebaseAdmin } from "../services/firebaseAdmin.js";
+import {
+  buildEmailIdentityQuery,
+  normalizeEmailAddress,
+} from "../utils/emailIdentity.js";
 
 export const register = async (req, res, next) => {
   try {
@@ -235,8 +240,54 @@ export const googleAuth = async (req, res, next) => {
       });
     }
 
+    if (!firebaseToken) {
+      return res.status(401).json({
+        success: false,
+        message: "A valid Google sign-in session is required.",
+      });
+    }
+
+    const firebaseAdmin = initFirebaseAdmin();
+    if (!firebaseAdmin?.auth) {
+      return res.status(503).json({
+        success: false,
+        message: "Authentication service is temporarily unavailable.",
+      });
+    }
+
+    let decodedFirebaseToken;
+    try {
+      decodedFirebaseToken = await firebaseAdmin
+        .auth()
+        .verifyIdToken(firebaseToken);
+    } catch (error) {
+      logger.warn(
+        `Firebase token verification failed during Google authentication: ${error.code || error.message}`,
+      );
+      return res.status(401).json({
+        success: false,
+        message: "Your Google sign-in session is invalid or expired.",
+      });
+    }
+
+    if (
+      decodedFirebaseToken.uid !== uid ||
+      normalizeEmailAddress(decodedFirebaseToken.email) !==
+        normalizeEmailAddress(email) ||
+      decodedFirebaseToken.firebase?.sign_in_provider !== "google.com" ||
+      decodedFirebaseToken.email_verified !== true
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "A verified Google sign-in session is required.",
+      });
+    }
+
     // Check if user already exists
-    let user = await User.findOne({ $or: [{ email }, { uid }] });
+    const emailIdentityQuery = buildEmailIdentityQuery(email);
+    let user = await User.findOne({
+      $or: [{ uid }, ...emailIdentityQuery.$or],
+    });
 
     if (user) {
       logger.info(

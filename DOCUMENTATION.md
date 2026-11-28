@@ -123,6 +123,10 @@ The application configuration is managed through environment variables and the `
 | MONGODB_URI        | MongoDB connection string                   | None                           | Yes      |
 | JWT_SECRET         | Secret key for JWT tokens                   | None                           | Yes      |
 | JWT_EXPIRY         | JWT token expiration time                   | 24h                            | No       |
+| OTP_SECRET         | Secret for hashing email verification codes | JWT_SECRET                     | No       |
+| DISPOSABLE_EMAIL_DOMAINS | Extra comma-separated blocked email domains | Built-in blocklist              | No       |
+| MAILJET_API_KEY    | Existing Mailjet API key                    | None                           | Yes for email |
+| MAILJET_SECRET_KEY | Existing Mailjet API secret                 | None                           | Yes for email |
 | LOG_LEVEL          | Logging level                               | info (production), debug (dev) | No       |
 | BINANCE_API_KEY    | Binance API key                             | None                           | No       |
 | BINANCE_API_SECRET | Binance API secret                          | None                           | No       |
@@ -159,13 +163,25 @@ The FFB Backend exposes a RESTful API. All endpoints are prefixed with `/api`.
 - **Request Body**:
   ```json
   {
+    "uid": "firebase-user-id",
     "email": "user@example.com",
-    "password": "securePassword123",
+    "firebaseToken": "firebase-id-token",
+    "emailVerificationToken": "verified-email-session-token",
     "firstName": "John",
     "lastName": "Doe"
   }
   ```
 - **Response**: User object with JWT token
+
+Before registration, request a six-digit code with
+`POST /api/auth/email-otp/send` (`{ "email": "user@example.com" }`), then verify
+it with `POST /api/auth/email-otp/verify`
+(`{ "email": "user@example.com", "otp": "123456" }`). The verification
+response's `verificationToken` must be included in the registration request.
+Codes expire after 10 minutes and the verification session expires after
+30 minutes. Requests are limited to three per rolling 24 hours per normalized
+email address and IP. Disposable domains and email domains without MX records
+are rejected; `DISPOSABLE_EMAIL_DOMAINS` can add comma-separated blocked domains.
 
 #### Login User
 

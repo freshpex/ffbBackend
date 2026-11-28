@@ -1,6 +1,7 @@
 import mongoose from "mongoose";
 import bcrypt from "bcrypt";
 import crypto from "crypto";
+import { normalizeEmailAddress } from "../utils/emailIdentity.js";
 
 const apiKeySchema = new mongoose.Schema({
   key: {
@@ -75,6 +76,13 @@ const userSchema = new mongoose.Schema(
       unique: true,
       trim: true,
       lowercase: true,
+    },
+    normalizedEmail: {
+      type: String,
+      unique: true,
+      sparse: true,
+      lowercase: true,
+      trim: true,
     },
     username: {
       type: String,
@@ -305,6 +313,10 @@ const generateAccountNumberCandidate = () => {
     .padStart(9, "0");
   return `${first}${rest}`;
 };
+
+userSchema.pre("validate", function () {
+  if (this.email) this.normalizedEmail = normalizeEmailAddress(this.email);
+});
 
 userSchema.statics.generateUniqueAccountNumber = async function ({ session } = {}) {
   for (let i = 0; i < 20; i++) {

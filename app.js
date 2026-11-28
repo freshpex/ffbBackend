@@ -41,6 +41,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
 // Setup middleware
+app.set("trust proxy", 1);
 const allowedOrigin = "*";
 const corsOptions = {
   origin: (origin, callback) => {

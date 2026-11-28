@@ -159,6 +159,9 @@ Key environment variables include:
 - `MONGODB_URI`: MongoDB connection string
 - `JWT_SECRET`: Secret key for JWT tokens
 - `JWT_EXPIRY`: JWT token expiration time
+- `OTP_SECRET`: Optional secret dedicated to hashing verification codes (falls back to `JWT_SECRET`)
+- `DISPOSABLE_EMAIL_DOMAINS`: Optional comma-separated additions to the temporary-email blocklist
+- `MAILJET_API_KEY` / `MAILJET_SECRET_KEY`: Existing Mailjet API credentials
 - `BINANCE_API_KEY`: Binance API key
 - `BINANCE_API_SECRET`: Binance API secret
 - `USE_REDIS`: Enable Redis caching (true/false)
@@ -171,10 +174,20 @@ The API follows RESTful conventions and includes the following main endpoints:
 
 ### Authentication
 
+- `POST /api/auth/email-otp/send`: Send a 6-digit sign-up email token
+- `POST /api/auth/email-otp/verify`: Verify a sign-up email token
 - `POST /api/auth/register`: Register a new user
 - `POST /api/auth/login`: User login
 - `POST /api/auth/refresh-token`: Refresh JWT token
 - `POST /api/auth/forgot-password`: Password recovery
+
+Sign-up requires a valid email verification token and a Firebase ID token.
+Verification codes expire after 10 minutes; token requests are limited to
+three per rolling 24 hours per normalized email address and client IP.
+Disposable email domains and domains without MX records are rejected. Set
+`DISPOSABLE_EMAIL_DOMAINS` to a comma-separated list to extend the built-in
+temporary-email blocklist. Gmail and Googlemail dot/plus aliases share one
+account identity.
 
 ### User API
 

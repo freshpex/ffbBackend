@@ -10,8 +10,54 @@ import { initFirebaseAdmin } from "../services/firebaseAdmin.js";
 import crypto from "crypto";
 import { sendEmail } from "../services/emailService.js";
 import { buildBrandedEmailHtml } from "../services/emailTemplates.js";
+import {
+  consumeEmailVerification,
+  EmailOtpError,
+  requestEmailOtp,
+  verifyEmailOtp,
+} from "../services/emailOtpService.js";
+import {
+  buildEmailIdentityQuery,
+  normalizeEmailAddress,
+} from "../utils/emailIdentity.js";
 
 const router = express.Router();
+
+router.post("/email-otp/send", async (req, res) => {
+  try {
+    const result = await requestEmailOtp(req.body?.email, req.ip);
+    return res.status(200).json({
+      message: "A verification code has been sent to your email address.",
+      ...result,
+    });
+  } catch (error) {
+    if (error instanceof EmailOtpError) {
+      return res.status(error.statusCode).json({ message: error.message });
+    }
+    logger.error("Email verification code request failed:", error);
+    return res.status(500).json({
+      message: "Unable to send a verification code right now. Please try again.",
+    });
+  }
+});
+
+router.post("/email-otp/verify", async (req, res) => {
+  try {
+    const result = await verifyEmailOtp(req.body?.email, req.body?.otp);
+    return res.status(200).json({
+      message: "Email address verified.",
+      ...result,
+    });
+  } catch (error) {
+    if (error instanceof EmailOtpError) {
+      return res.status(error.statusCode).json({ message: error.message });
+    }
+    logger.error("Email verification code validation failed:", error);
+    return res.status(500).json({
+      message: "Unable to verify this code right now. Please try again.",
+    });
+  }
+});
 
 // Register new user
 router.post("/register", async (req, res) => {
@@ -19,6 +65,8 @@ router.post("/register", async (req, res) => {
     const {
       uid,
       email,
+      firebaseToken,
+      emailVerificationToken,
       firstName,
       lastName,
       phoneNumber,
@@ -51,8 +99,60 @@ router.post("/register", async (req, res) => {
       });
     }
 
-    // Check if user already exists
-    const existingUser = await User.findOne({ $or: [{ uid }, { email }] });
+    if (!firebaseToken) {
+      return res.status(401).json({
+        success: false,
+        message: "A valid Firebase session is required.",
+      });
+    }
+
+    const firebaseAdmin = initFirebaseAdmin();
+    if (!firebaseAdmin?.auth) {
+      return res.status(503).json({
+        success: false,
+        message: "Authentication service is temporarily unavailable.",
+      });
+    }
+
+    let decodedFirebaseToken;
+    try {
+      decodedFirebaseToken = await firebaseAdmin
+        .auth()
+        .verifyIdToken(firebaseToken);
+    } catch (error) {
+      logger.warn(
+        `Firebase token verification failed during registration: ${error.code || error.message}`,
+      );
+      return res.status(401).json({
+        success: false,
+        message: "Your Firebase session is invalid or expired.",
+      });
+    }
+
+    if (
+      decodedFirebaseToken.uid !== uid ||
+      normalizeEmailAddress(decodedFirebaseToken.email) !==
+        normalizeEmailAddress(email)
+    ) {
+      return res.status(401).json({
+        success: false,
+        message: "Firebase session does not match the submitted account.",
+      });
+    }
+
+    if (!(await consumeEmailVerification(email, emailVerificationToken))) {
+      return res.status(403).json({
+        success: false,
+        message:
+          "Verify your email address with a valid code before creating an account.",
+      });
+    }
+
+    const [existingEmailUser, existingUidUser] = await Promise.all([
+      User.findOne(buildEmailIdentityQuery(email)),
+      User.findOne({ uid }),
+    ]);
+    const existingUser = existingEmailUser || existingUidUser;
 
     if (existingUser) {
       // If user exists with the same email but different UID, update the UID
@@ -119,6 +219,7 @@ router.post("/register", async (req, res) => {
     const newUser = new User({
       uid,
       email,
+      normalizedEmail: normalizeEmailAddress(email),
       firstName,
       lastName,
       phoneNumber,
@@ -303,11 +404,7 @@ router.post("/sync", async (req, res) => {
   try {
     const { uid, email, displayName, firebaseToken } = req.body;
 
-    logger.info(
-      `User sync request: ${email} | Firebase UID: ${uid.substring(0, 8)}...`,
-    );
-
-    if (!uid || !email) {
+    if (!uid || !email || !firebaseToken) {
       logger.warn(
         `Sync failed: Missing required user information | Email: ${email || "not provided"}`,
       );
@@ -316,16 +413,43 @@ router.post("/sync", async (req, res) => {
         .json({ message: "Missing required user information" });
     }
 
+    const firebaseAdmin = initFirebaseAdmin();
+    if (!firebaseAdmin?.auth) {
+      return res.status(503).json({
+        message: "Authentication service is temporarily unavailable.",
+      });
+    }
+
+    let decodedFirebaseToken;
+    try {
+      decodedFirebaseToken = await firebaseAdmin
+        .auth()
+        .verifyIdToken(firebaseToken);
+    } catch (error) {
+      logger.warn(
+        `Firebase token verification failed during sync: ${error.code || error.message}`,
+      );
+      return res.status(401).json({ message: "Invalid or expired Firebase session" });
+    }
+
+    if (
+      decodedFirebaseToken.uid !== uid ||
+      normalizeEmailAddress(decodedFirebaseToken.email) !==
+        normalizeEmailAddress(email)
+    ) {
+      return res.status(401).json({ message: "Firebase session does not match this account" });
+    }
+
+    logger.info(
+      `User sync request: ${email} | Firebase UID: ${uid.substring(0, 8)}...`,
+    );
+
     // Find user by uid or email with error handling
     let user;
     try {
-      user = await User.findOne({ $or: [{ uid }, { email }] });
-
-      if (user) {
-        logger.info(`User found for sync: ${email} | MongoDB ID: ${user._id}`);
-      } else {
-        logger.info(`User not found for sync, will create new user: ${email}`);
-      }
+      user =
+        (await User.findOne({ uid })) ||
+        (await User.findOne(buildEmailIdentityQuery(email)));
     } catch (dbError) {
       logger.error("Database error during user lookup:", dbError);
       return res
@@ -361,7 +485,12 @@ router.post("/sync", async (req, res) => {
           await User.updateOne(
             { _id: user._id },
             {
-              $set: { uid, firstName: user.firstName, lastName: user.lastName },
+              $set: {
+                uid,
+                firstName: user.firstName,
+                lastName: user.lastName,
+                normalizedEmail: normalizeEmailAddress(user.email),
+              },
             },
           );
           logger.info(`User synchronized and updated: ${email}`);
@@ -383,53 +512,9 @@ router.post("/sync", async (req, res) => {
       });
     }
 
-    // User not found, create new user
-    let firstName = "User";
-    let lastName = "";
-
-    if (displayName && displayName.includes(" ")) {
-      const nameParts = displayName.split(" ");
-      firstName = nameParts[0];
-      lastName = nameParts.slice(1).join(" ");
-    }
-
-    // Generate referral code
-    const referralCode = Math.random()
-      .toString(36)
-      .substring(2, 8)
-      .toUpperCase();
-
-    // Generate a temporary password for new users (required by model)
-    const tempPassword = Math.random().toString(36).substring(2, 15);
-    const salt = await bcrypt.genSalt(10);
-    const hashedPassword = await bcrypt.hash(tempPassword, salt);
-
-    // Create new user with error handling
-    try {
-      const newUser = new User({
-        uid,
-        email,
-        firstName,
-        lastName,
-        referralCode,
-        password: hashedPassword, // Add the required password field
-        kycDocuments: {
-          idCard: { url: "placeholder" }, // Add placeholder to pass validation
-          proofOfAddress: { url: "placeholder" }, // Add placeholder to pass validation
-        },
-      });
-
-      await newUser.save();
-      logger.info(`New user created during sync: ${email}`);
-
-      return res.status(201).json({
-        message: "User created successfully during synchronization",
-        userId: newUser._id,
-      });
-    } catch (createError) {
-      logger.error("Error creating new user during sync:", createError);
-      return res.status(500).json({ message: "Error creating user" });
-    }
+    return res.status(404).json({
+      message: "User is not registered. Complete email verification and sign-up first.",
+    });
   } catch (error) {
     logger.error("User sync error:", error);
 
