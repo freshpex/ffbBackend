@@ -10,7 +10,7 @@ import {
   upsertEmailTemplate,
 } from "../services/emailService.js";
 import {
-  buildBrandedEmailHtml,
+  buildAdminEmailHtml,
   renderHandlebars,
 } from "../services/emailTemplates.js";
 
@@ -153,7 +153,8 @@ export const adminSendEmail = async (req, res, next) => {
           subject: renderHandlebars(subject, renderVariables),
           html: renderHandlebars(
             html ||
-              buildBrandedEmailHtml({
+              buildAdminEmailHtml({
+                templateKey,
                 title: title || subject,
                 message: message || text,
               }),

@@ -1,4 +1,15 @@
 import handlebars from "handlebars";
+import {
+  SEASONAL_EMAIL_KEY,
+  SEASONAL_EMAIL_TITLE,
+  SEASONAL_EMAIL_MESSAGE,
+  buildSeasonalEmailHtml,
+} from "./seasonalEmailTemplate.js";
+
+export const buildAdminEmailHtml = ({ templateKey, ...content } = {}) =>
+  templateKey === SEASONAL_EMAIL_KEY
+    ? buildSeasonalEmailHtml(content)
+    : buildBrandedEmailHtml(content);
 
 const SUPPORT_EMAIL = "support@ffbroker.cam";
 
@@ -81,6 +92,16 @@ export const buildBrandedEmailHtml = ({
 // Central registry of default email templates.
 // Templates use Handlebars placeholders, e.g. {{name}}, {{kycLink}}.
 export const DEFAULT_EMAIL_TEMPLATES = Object.freeze({
+  [SEASONAL_EMAIL_KEY]: {
+    description: "Festive season — goals, investing, trading & referrals",
+    title: SEASONAL_EMAIL_TITLE,
+    subject: "Your next financial goal? Start planning with FFB",
+    message: SEASONAL_EMAIL_MESSAGE,
+    text:
+      SEASONAL_EMAIL_MESSAGE +
+      "\n\nLog in: https://ffbroker.cam/login\n\nInvesting and trading involve risk, including loss of capital. Returns are not guaranteed. Review plan terms, trading risks and referral eligibility before participating.\n\nTo request removal from marketing emails, contact support@ffbroker.cam.",
+    html: buildSeasonalEmailHtml(),
+  },
   account_suspended: {
     description: "Suspicious activity / suspension notice to user",
     subject: "Account Suspended — Action Required",

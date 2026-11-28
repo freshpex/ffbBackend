@@ -5,7 +5,7 @@ import logger from "../middleware/logger.js";
 import { ApiError } from "../middleware/errorHandler.js";
 import {
   DEFAULT_EMAIL_TEMPLATES,
-  buildBrandedEmailHtml,
+  buildAdminEmailHtml,
   renderHandlebars,
 } from "./emailTemplates.js";
 
@@ -136,7 +136,8 @@ export async function upsertEmailTemplate({
     message: hasPlainMessage ? message : text || "",
     html: hasHtml
       ? html
-      : buildBrandedEmailHtml({
+      : buildAdminEmailHtml({
+          templateKey,
           title: title || subject,
           message: message || text,
         }),

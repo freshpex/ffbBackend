@@ -52,6 +52,13 @@ import AdminUserActionsController from "../controllers/AdminUserActionsControlle
 import { syncYoutubePlaylist } from "../controllers/EducationAdminController.js";
 import { listImportHistory, getImportHistoryById } from "../controllers/ImportHistoryController.js";
 import { check } from "express-validator";
+import {
+  listInvestmentPlans,
+  createInvestmentPlan,
+  saveInvestmentPlanDraft,
+  publishInvestmentPlan,
+  closeInvestmentPlan,
+} from "../controllers/AdminInvestmentPlanController.js";
 
 const router = express.Router();
 
@@ -150,6 +157,33 @@ router.get("/verify-token", (req, res, next) => {
     next(error);
   }
 });
+
+// Investment plan management
+router.get(
+  "/investment-plans",
+  requireAdmin,
+  asyncHandler(listInvestmentPlans),
+);
+router.post(
+  "/investment-plans",
+  requireAdmin,
+  asyncHandler(createInvestmentPlan),
+);
+router.put(
+  "/investment-plans/:id",
+  requireAdmin,
+  asyncHandler(saveInvestmentPlanDraft),
+);
+router.post(
+  "/investment-plans/:id/publish",
+  requireAdmin,
+  asyncHandler(publishInvestmentPlan),
+);
+router.delete(
+  "/investment-plans/:id",
+  requireAdmin,
+  asyncHandler(closeInvestmentPlan),
+);
 
 // === Admin User Management Routes ===
 

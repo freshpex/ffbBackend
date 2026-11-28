@@ -2,14 +2,14 @@ import mongoose from "mongoose";
 import User from "../models/User.js";
 import Transaction from "../models/Transaction.js";
 import Investment from "../models/Investment.js";
+import InvestmentPlan from "../models/InvestmentPlan.js";
 import Order from "../models/Order.js";
 import Notification from "../models/Notification.js";
 import { ApiError } from "../middleware/errorHandler.js";
 import logger from "../middleware/logger.js";
 import {
-  INVESTMENT_PLANS,
   calculateROIAmount,
-  getStaticInvestmentPlanById,
+  resolvePlanReturnRate,
 } from "./InvestmentController.js";
 
 const allowedTransactionTypes = new Set([
@@ -67,16 +67,33 @@ const getUserOrThrow = async (userId, session) => {
   return user;
 };
 
-const normalizePlan = (planId, amount) => {
+const normalizePlan = async (planId, amount) => {
   if (planId) {
-    const plan = getStaticInvestmentPlanById(planId);
+    const plan = mongoose.isValidObjectId(planId)
+      ? await InvestmentPlan.findOne({
+          _id: planId,
+          status: "published",
+          isActive: true,
+          availableToNewUsers: true,
+        })
+      : null;
     if (!plan) {
       throw new ApiError("Invalid investment plan", 400, "validation_error");
     }
     return plan;
   }
 
-  const plan = INVESTMENT_PLANS.find((item) => Number(item.baseAmount) === Number(amount));
+  const plan = await InvestmentPlan.findOne({
+    status: "published",
+    isActive: true,
+    availableToNewUsers: true,
+    minimumInvestment: { $lte: Number(amount) },
+    $or: [
+      { maximumInvestment: null },
+      { maximumInvestment: { $exists: false } },
+      { maximumInvestment: { $gte: Number(amount) } },
+    ],
+  });
   if (!plan) {
     throw new ApiError(
       "No investment plan exists for this amount",
@@ -454,9 +471,22 @@ export const createUserInvestment = async (req, res, next) => {
     } = req.body || {};
 
     const value = toPositiveNumber(amount);
-    const plan = normalizePlan(planId, value);
+    const plan = await normalizePlan(planId, value);
+    const planLock = await InvestmentPlan.updateOne(
+      {
+        _id: plan._id,
+        status: "published",
+        isActive: true,
+        availableToNewUsers: true,
+      },
+      { $inc: { activityRevision: 1 } },
+      { session },
+    );
+    if (planLock.modifiedCount !== 1) {
+      throw new ApiError("This investment plan is no longer available", 409, "plan_inactive");
+    }
     const start = toDate(startDate);
-    const days = Number(duration || plan.duration);
+    const days = Number(duration || plan.durationDays);
     const end = new Date(start);
     end.setDate(end.getDate() + days);
     const roiAmount = calculateROIAmount(value, plan);
@@ -471,10 +501,12 @@ export const createUserInvestment = async (req, res, next) => {
 
     const investment = new Investment({
       user: user._id,
-      planId: plan.id,
+      planId: String(plan._id),
+      planName: plan.name,
+      planStatement: plan.statement,
       amount: value,
       status,
-      returnRate: plan.returnRate,
+      returnRate: resolvePlanReturnRate(plan),
       duration: days,
       startDate: start,
       endDate: status === "completed" ? toDate(req.body.endDate, end) : end,
@@ -532,12 +564,15 @@ export const listUserInvestments = async (req, res, next) => {
       .limit(100);
 
     const enriched = investments.map((investment) => {
-      const plan = getStaticInvestmentPlanById(investment.planId);
-      const roiAmount = calculateROIAmount(investment.amount, plan);
+      const roiAmount = calculateROIAmount(
+        investment.amount,
+        null,
+        investment,
+      );
       return {
         ...investment.toObject(),
         id: investment._id,
-        planName: plan?.name || investment.planId,
+        planName: investment.planName || "Investment plan",
         roiAmount,
         expectedReturn: roiAmount,
       };
@@ -569,8 +604,11 @@ export const updateUserInvestment = async (req, res, next) => {
     } else if (action === "stop" || action === "complete") {
       investment.status = "completed";
       investment.endDate = new Date();
-      const plan = getStaticInvestmentPlanById(investment.planId);
-      investment.totalReturns = calculateROIAmount(investment.amount, plan);
+      investment.totalReturns = calculateROIAmount(
+        investment.amount,
+        null,
+        investment,
+      );
     } else if (action === "open") {
       investment.status = "active";
     } else {
