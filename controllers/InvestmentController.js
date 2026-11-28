@@ -1,63 +1,14 @@
 import Investment from "../models/Investment.js";
 import User from "../models/User.js";
 import Transaction from "../models/Transaction.js";
+import InvestmentPlan from "../models/InvestmentPlan.js";
 import mongoose from "mongoose";
 import logger from "../middleware/logger.js";
 import { ApiError } from "../middleware/errorHandler.js";
 
-export const ROI_SCHEDULE = Object.freeze([
-  { amount: 200, roiAmount: 1000, id: "roi-1000", name: "Starter Plan" },
-  { amount: 500, roiAmount: 2000, id: "roi-2000", name: "Growth" },
-  { amount: 1000, roiAmount: 10000, id: "roi-10000", name: "Boost" },
-  { amount: 5000, roiAmount: 50000, id: "roi-50000", name: "Basic Plan" },
-  { amount: 10000, roiAmount: 50000, id: "roi-50000", name: "Standard Plan" },
-  { amount: 150000, roiAmount: 500000, id: "roi-50000", name: "Premium Plan" },
-]);
-
-const toRate = (amount, roiAmount) =>
-  Number(((Number(roiAmount) / Number(amount)) * 100).toFixed(6));
-
-// Investment plans
-export const INVESTMENT_PLANS = ROI_SCHEDULE.map((tier, index) => ({
-  id: tier.id,
-  name: `${tier.name} - $${tier.amount.toLocaleString()}`,
-  minAmount: tier.amount,
-  maxAmount: tier.amount,
-  baseAmount: tier.amount,
-  roiAmount: tier.roiAmount,
-  returnRate: toRate(tier.amount, tier.roiAmount),
-  roi: toRate(tier.amount, tier.roiAmount),
-  duration: [14, 21, 21, 21, 14, 14, 28][index],
-  features: [
-    "Fixed ROI amount",
-    "Clear maturity payout",
-    index < 3 ? "Low entry" : "Priority processing",
-  ],
-  description: `Invest $${tier.amount.toLocaleString()} and receive $${tier.roiAmount.toLocaleString()} ROI at maturity.`,
-  riskLevel: index < 3 ? "low" : index < 5 ? "medium" : "high",
-  isActive: true,
-}));
-
-export const calculateROIAmount = (amount, plan) => {
-  const numericAmount = Number(amount);
-  if (!Number.isFinite(numericAmount) || numericAmount <= 0) return 0;
-
-  if (plan?.baseAmount && plan?.roiAmount) {
-    return Number(
-      ((numericAmount / Number(plan.baseAmount)) * Number(plan.roiAmount)).toFixed(2),
-    );
-  }
-
-  const exactTier = ROI_SCHEDULE.find((tier) => tier.amount === numericAmount);
-  if (exactTier) return exactTier.roiAmount;
-
-  const rate = resolvePlanReturnRate(plan);
-  return Number(((rate / 100) * numericAmount).toFixed(2));
-};
-
-const resolvePlanReturnRate = (plan, investment) => {
-  if (plan?.baseAmount && plan?.roiAmount) {
-    return toRate(plan.baseAmount, plan.roiAmount);
+export const resolvePlanReturnRate = (plan, investment) => {
+  if (investment && typeof investment.returnRate === "number") {
+    return investment.returnRate;
   }
   if (plan && typeof plan.returnRate === "number") {
     return plan.returnRate;
@@ -65,21 +16,67 @@ const resolvePlanReturnRate = (plan, investment) => {
   if (plan && typeof plan.roi === "number") {
     return plan.roi;
   }
-  if (investment && typeof investment.returnRate === "number") {
-    return investment.returnRate;
+  if (plan?.annualInterestRate && plan?.durationDays) {
+    return Number(
+      ((Number(plan.annualInterestRate) * Number(plan.durationDays)) / 365).toFixed(6),
+    );
   }
   return 0;
 };
 
-export const getStaticInvestmentPlanById = (planId) =>
-  INVESTMENT_PLANS.find((p) => p.id === planId);
+export const calculateROIAmount = (amount, plan, investment) => {
+  const numericAmount = Number(amount);
+  if (!Number.isFinite(numericAmount) || numericAmount <= 0) return 0;
+
+  const rate = resolvePlanReturnRate(plan, investment);
+  return Number(((rate / 100) * numericAmount).toFixed(2));
+};
+
+const toPublicPlan = (plan) => {
+  const duration = Number(plan.durationDays || plan.duration);
+  const returnRate = resolvePlanReturnRate(plan);
+  const minAmount = Number(plan.minimumInvestment ?? plan.minAmount);
+  return {
+    id: String(plan._id || plan.id),
+    name: plan.name,
+    description: plan.description,
+    statement: plan.statement || "",
+    minAmount,
+    maxAmount: plan.maximumInvestment ?? plan.maxAmount ?? null,
+    duration,
+    annualInterestRate: Number(plan.annualInterestRate || 0),
+    returnRate,
+    roi: returnRate,
+    roiAmount: calculateROIAmount(minAmount, { returnRate }),
+    payoutFrequency: plan.payoutFrequency || "maturity",
+    riskLevel: plan.riskLevel,
+    earlyWithdrawalAllowed: Boolean(plan.earlyWithdrawalAllowed),
+    earlyWithdrawalFee: Number(plan.earlyWithdrawalFee || 0),
+    compounding: Boolean(plan.compounding),
+    currency: plan.currency || "USD",
+    features: plan.tags || [],
+    category: plan.category || "fixed",
+    isPromoted: Boolean(plan.isPromoted),
+    isActive:
+      (plan.status === "published" || plan.status === undefined) &&
+      plan.isActive !== false &&
+      plan.availableToNewUsers !== false,
+  };
+};
 
 // Get all investment plans
 export const getInvestmentPlans = async (req, res) => {
   try {
+    const plans = await InvestmentPlan.find({
+      $and: [
+        { $or: [{ status: "published" }, { status: { $exists: false } }] },
+        { isActive: { $ne: false } },
+        { availableToNewUsers: { $ne: false } },
+      ],
+    }).sort({ isPromoted: -1, createdAt: -1 });
     return res.status(200).json({
       success: true,
-      data: INVESTMENT_PLANS,
+      data: plans.map(toPublicPlan),
     });
   } catch (error) {
     console.error("Error fetching investment plans:", error);
@@ -94,13 +91,18 @@ export const getInvestmentPlans = async (req, res) => {
 // Get specific investment plan
 export const getInvestmentPlanById = async (req, res, next) => {
   try {
-    const plan = INVESTMENT_PLANS.find((p) => p.id === req.params.id);
+    const plan = mongoose.isValidObjectId(req.params.id)
+      ? await InvestmentPlan.findOne({
+          _id: req.params.id,
+          $or: [{ status: "published" }, { status: { $exists: false } }],
+        })
+      : null;
     if (!plan) {
       throw new ApiError("Investment plan not found", 404, "not_found");
     }
     res.status(200).json({
       success: true,
-      data: plan,
+      data: toPublicPlan(plan),
     });
   } catch (error) {
     logger.error(`Error fetching investment plan ${req.params.id}:`, error);
@@ -112,26 +114,29 @@ export const getUserInvestments = async (req, res) => {
   try {
     const userId = req.user.id;
 
-    const investments = await Investment.find({ user: userId }).sort({
+    const [investments, plans] = await Promise.all([
+      Investment.find({ user: userId }).sort({
       createdAt: -1,
-    });
+      }),
+      InvestmentPlan.find().lean(),
+    ]);
+    const planById = new Map(plans.map((plan) => [String(plan._id), plan]));
 
     const processedInvestments = investments.map((investment) => {
       const investmentObj = investment.toObject();
 
-      const plan = INVESTMENT_PLANS.find((p) => p.id === investment.planId);
-      if (!plan) {
-        return {
-          ...investmentObj,
-          planName: "Unknown Plan",
-        };
-      }
-
-      investmentObj.planName = plan.name;
+      const plan = planById.get(String(investment.planId));
+      investmentObj.planName =
+        investment.planName || plan?.name || "Investment plan";
       const resolvedReturnRate = resolvePlanReturnRate(plan, investment);
       investmentObj.returnRate = resolvedReturnRate;
-      investmentObj.roi = plan.roi ?? resolvedReturnRate;
-      investmentObj.roiAmount = calculateROIAmount(investment.amount, plan);
+      investmentObj.roi = resolvedReturnRate;
+      investmentObj.roiAmount = calculateROIAmount(
+        investment.amount,
+        plan,
+        investment,
+      );
+      investmentObj.statement = investment.planStatement || plan?.statement || "";
 
       if (investment.status === "active") {
         const currentDate = new Date();
@@ -148,7 +153,11 @@ export const getUserInvestments = async (req, res) => {
         investmentObj.progress = progress;
 
         // Expected return at maturity
-        const expectedReturn = calculateROIAmount(investment.amount, plan);
+        const expectedReturn = calculateROIAmount(
+          investment.amount,
+          plan,
+          investment,
+        );
         investmentObj.expectedReturn = expectedReturn;
 
         // Current value based on progress
@@ -159,7 +168,7 @@ export const getUserInvestments = async (req, res) => {
       else if (investment.status === "completed") {
         investmentObj.returnAmount =
           investment.totalReturns ||
-          calculateROIAmount(investment.amount, plan);
+          calculateROIAmount(investment.amount, plan, investment);
       }
 
       return investmentObj;
@@ -215,26 +224,29 @@ export const createInvestment = async (req, res, next) => {
     const { planId, amount } = req.body;
 
     // Validate plan
-    const plan = INVESTMENT_PLANS.find((p) => p.id === planId);
+    const plan = mongoose.isValidObjectId(planId)
+      ? await InvestmentPlan.findOne({
+          _id: planId,
+          $and: [
+            { $or: [{ status: "published" }, { status: { $exists: false } }] },
+            { isActive: { $ne: false } },
+            { availableToNewUsers: { $ne: false } },
+          ],
+        }).session(session)
+      : null;
     if (!plan) {
       throw new ApiError("Invalid investment plan", 400, "validation_error");
     }
-    if (plan.isActive === false) {
-      throw new ApiError(
-        plan.deactivationReason || "This investment plan is unavailable.",
-        400,
-        "plan_inactive",
-      );
-    }
+    const publicPlan = toPublicPlan(plan);
 
     // Validate amount
     if (
       !amount ||
-      amount < plan.minAmount ||
-      (plan.maxAmount && amount > plan.maxAmount)
+      amount < publicPlan.minAmount ||
+      (publicPlan.maxAmount && amount > publicPlan.maxAmount)
     ) {
       throw new ApiError(
-        `Investment amount must be between ${plan.minAmount} and ${plan.maxAmount || "unlimited"}`,
+        `Investment amount must be between ${publicPlan.minAmount} and ${publicPlan.maxAmount || "unlimited"}`,
         400,
         "validation_error",
       );
@@ -249,20 +261,38 @@ export const createInvestment = async (req, res, next) => {
       throw new ApiError("Insufficient balance", 400, "insufficient_balance");
     }
 
+    const planLock = await InvestmentPlan.updateOne(
+      {
+        _id: plan._id,
+        $and: [
+          { $or: [{ status: "published" }, { status: { $exists: false } }] },
+          { isActive: { $ne: false } },
+          { availableToNewUsers: { $ne: false } },
+        ],
+      },
+      { $inc: { activityRevision: 1 } },
+      { session },
+    );
+    if (planLock.modifiedCount !== 1) {
+      throw new ApiError("This investment plan is no longer available", 409, "plan_inactive");
+    }
+
     // Calculate investment details
     const startDate = new Date();
     const endDate = new Date();
-    endDate.setDate(endDate.getDate() + plan.duration);
+    endDate.setDate(endDate.getDate() + publicPlan.duration);
 
     // Create investment
-    const resolvedReturnRate = resolvePlanReturnRate(plan);
-    const expectedReturn = calculateROIAmount(amount, plan);
+    const resolvedReturnRate = publicPlan.returnRate;
+    const expectedReturn = calculateROIAmount(amount, publicPlan);
     const investment = new Investment({
       user: user._id,
-      planId: plan.id,
+      planId: String(plan._id),
+      planName: plan.name,
+      planStatement: plan.statement,
       amount: amount,
       returnRate: resolvedReturnRate,
-      duration: plan.duration,
+      duration: publicPlan.duration,
       startDate,
       endDate,
       status: "active",
@@ -300,7 +330,8 @@ export const createInvestment = async (req, res, next) => {
         ...investment.toObject(),
         id: investment._id,
         planName: plan.name,
-        roi: plan.roi ?? resolvedReturnRate,
+        statement: plan.statement,
+        roi: resolvedReturnRate,
         roiAmount: expectedReturn,
         expectedReturn,
       },
@@ -326,18 +357,21 @@ export const getInvestmentById = async (req, res, next) => {
       throw new ApiError("Investment not found", 404, "not_found");
     }
 
-    const plan = INVESTMENT_PLANS.find((p) => p.id === investment.planId);
+    const plan = mongoose.isValidObjectId(investment.planId)
+      ? await InvestmentPlan.findById(investment.planId)
+      : null;
     const resolvedReturnRate = resolvePlanReturnRate(plan, investment);
 
     res.status(200).json({
       success: true,
       data: {
         ...investment.toObject(),
-        planName: plan?.name || "Unknown Plan",
+        planName: investment.planName || plan?.name || "Investment plan",
+        statement: investment.planStatement || plan?.statement || "",
         returnRate: resolvedReturnRate,
         roi: plan?.roi ?? resolvedReturnRate,
-        roiAmount: calculateROIAmount(investment.amount, plan),
-        expectedReturn: calculateROIAmount(investment.amount, plan),
+        roiAmount: calculateROIAmount(investment.amount, plan, investment),
+        expectedReturn: calculateROIAmount(investment.amount, plan, investment),
       },
     });
   } catch (error) {
@@ -472,7 +506,9 @@ export const withdrawInvestment = async (req, res, next) => {
       throw new ApiError("Active investment not found", 404, "not_found");
     }
 
-    const plan = INVESTMENT_PLANS.find((p) => p.id === investment.planId);
+    const plan = mongoose.isValidObjectId(investment.planId)
+      ? await InvestmentPlan.findById(investment.planId).session(session)
+      : null;
     const resolvedReturnRate = resolvePlanReturnRate(plan, investment);
 
     // Calculate current value based on time elapsed
@@ -488,7 +524,11 @@ export const withdrawInvestment = async (req, res, next) => {
 
     // Calculate returns (pro-rated based on time invested)
     const principalAmount = investment.amount;
-    const fullReturnAmount = calculateROIAmount(principalAmount, plan);
+    const fullReturnAmount = calculateROIAmount(
+      principalAmount,
+      plan,
+      investment,
+    );
     const proRatedReturn = fullReturnAmount * progressPercentage;
     const withdrawalAmount = principalAmount + proRatedReturn;
 

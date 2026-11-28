@@ -11,6 +11,11 @@ const investmentPlanSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    statement: {
+      type: String,
+      trim: true,
+      default: "",
+    },
     minimumInvestment: {
       type: Number,
       required: true,
@@ -61,6 +66,25 @@ const investmentPlanSchema = new mongoose.Schema(
     isActive: {
       type: Boolean,
       default: true,
+    },
+    status: {
+      type: String,
+      enum: ["draft", "published", "closed"],
+      default: "published",
+      index: true,
+    },
+    pendingChanges: {
+      type: mongoose.Schema.Types.Mixed,
+      default: undefined,
+    },
+    activityRevision: {
+      type: Number,
+      default: 0,
+    },
+    closedAt: Date,
+    closedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "User",
     },
     isPromoted: {
       type: Boolean,

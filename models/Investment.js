@@ -16,6 +16,14 @@ const investmentSchema = new mongoose.Schema(
       type: String,
       required: true,
     },
+    planName: {
+      type: String,
+      default: "",
+    },
+    planStatement: {
+      type: String,
+      default: "",
+    },
     status: {
       type: String,
       enum: ["active", "completed", "cancelled"],
@@ -45,6 +53,8 @@ const investmentSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    closureReason: String,
+    closedAt: Date,
   },
   {
     timestamps: true,
