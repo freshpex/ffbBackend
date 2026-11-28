@@ -56,6 +56,15 @@ const normalizePlanInput = (body, { partial = false } = {}) => {
     }
   }
 
+  for (const field of ["name", "description", "statement"]) {
+    if (
+      input[field] !== undefined &&
+      (typeof input[field] !== "string" || !input[field].trim())
+    ) {
+      throw new ApiError(`${field} must be a non-empty string`, 400, "validation_error");
+    }
+  }
+
   for (const field of [
     "minimumInvestment",
     "maximumInvestment",
@@ -195,6 +204,11 @@ export const saveInvestmentPlanDraft = async (req, res) => {
   }
 
   const changes = normalizePlanInput(req.body, { partial: true });
+  normalizePlanInput({
+    ...plan.toObject(),
+    ...(plan.pendingChanges || {}),
+    ...changes,
+  });
   if (plan.status === "draft") {
     Object.assign(plan, changes);
   } else {
@@ -217,6 +231,10 @@ export const publishInvestmentPlan = async (req, res) => {
 
     let forfeitedPrincipal = 0;
     if (plan.status !== "draft" && Object.keys(plan.pendingChanges || {}).length) {
+      normalizePlanInput({
+        ...plan.toObject(),
+        ...plan.pendingChanges,
+      });
       forfeitedPrincipal = await forfeitActiveInvestments(
         plan,
         "Investment plan terms were changed by an administrator",
@@ -224,6 +242,8 @@ export const publishInvestmentPlan = async (req, res) => {
       );
       Object.assign(plan, plan.pendingChanges);
       plan.pendingChanges = undefined;
+    } else {
+      normalizePlanInput(plan.toObject());
     }
 
     plan.status = "published";

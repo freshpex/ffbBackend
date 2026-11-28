@@ -589,13 +589,15 @@ export const listUserInvestments = async (req, res, next) => {
 };
 
 export const updateUserInvestment = async (req, res, next) => {
+  const session = await mongoose.startSession();
+  session.startTransaction();
   try {
-    await getUserOrThrow(req.params.id);
+    await getUserOrThrow(req.params.id, session);
     const { action } = req.body || {};
     const investment = await Investment.findOne({
       _id: req.params.investmentId,
       user: req.params.id,
-    });
+    }).session(session);
 
     if (!investment) throw new ApiError("Investment not found", 404, "not_found");
 
@@ -610,6 +612,39 @@ export const updateUserInvestment = async (req, res, next) => {
         investment,
       );
     } else if (action === "open") {
+      const plan = mongoose.isValidObjectId(investment.planId)
+        ? await InvestmentPlan.findOne({
+            _id: investment.planId,
+            status: "published",
+            isActive: true,
+            availableToNewUsers: true,
+          })
+            .session(session)
+        : null;
+      if (!plan) {
+        throw new ApiError(
+          "Investments for a closed or unavailable plan cannot be reopened",
+          409,
+          "plan_inactive",
+        );
+      }
+      const planLock = await InvestmentPlan.updateOne(
+        {
+          _id: plan._id,
+          status: "published",
+          isActive: true,
+          availableToNewUsers: true,
+        },
+        { $inc: { activityRevision: 1 } },
+        { session },
+      );
+      if (planLock.modifiedCount !== 1) {
+        throw new ApiError(
+          "Investments for a closed or unavailable plan cannot be reopened",
+          409,
+          "plan_inactive",
+        );
+      }
       investment.status = "active";
     } else {
       throw new ApiError(
@@ -619,15 +654,19 @@ export const updateUserInvestment = async (req, res, next) => {
       );
     }
 
-    await investment.save();
+    await investment.save({ session });
+    await session.commitTransaction();
     res.status(200).json({
       success: true,
       message: "Investment updated",
       data: investment,
     });
   } catch (error) {
+    await session.abortTransaction();
     logger.error("Error updating user investment:", error);
     next(error);
+  } finally {
+    session.endSession();
   }
 };
 
