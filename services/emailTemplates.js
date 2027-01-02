@@ -327,9 +327,13 @@ export const DEFAULT_EMAIL_TEMPLATES = Object.freeze({
   },
 });
 
-export function renderHandlebars(templateString, variables) {
+export function renderHandlebars(
+  templateString,
+  variables,
+  { noEscape = false } = {},
+) {
   const compile = handlebars.compile(String(templateString || ""), {
-    noEscape: false,
+    noEscape,
     strict: false,
   });
   return compile(variables || {});

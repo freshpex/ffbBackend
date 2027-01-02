@@ -242,9 +242,11 @@ export async function sendTemplateEmail({
     ...variables,
   };
 
-  const subject = renderHandlebars(template.subject, v);
+  const subject = renderHandlebars(template.subject, v, { noEscape: true });
   const html = template.html ? renderHandlebars(template.html, v) : "";
-  const text = template.text ? renderHandlebars(template.text, v) : "";
+  const text = template.text
+    ? renderHandlebars(template.text, v, { noEscape: true })
+    : "";
 
   return sendEmail({
     to,
